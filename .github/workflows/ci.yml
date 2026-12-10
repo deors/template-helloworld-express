@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -51,6 +53,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
+        # Pull request runs build, test and scan only: nothing is published.
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" \
             | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -137,6 +141,7 @@ jobs:
         # produces a private package.
         # App Service (which has no registry credentials) can pull the image as
         # long as the repository — and therefore the package — is public.
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           docker push "${{ steps.meta.outputs.image_full }}"
           docker push "${{ steps.meta.outputs.image_base }}:latest"
@@ -144,6 +149,9 @@ jobs:
   deploy-dev:
     name: Deploy to dev
     needs: build-test-push
+    # No deployment for pull requests, nor in the template repository itself,
+    # which has no environments to deploy to.
+    if: ${{ github.event_name != 'pull_request' && !github.event.repository.is_template }}
     uses: ./.github/workflows/deploy.yml
     with:
       environment: dev
