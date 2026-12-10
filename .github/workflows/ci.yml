@@ -75,6 +75,8 @@ jobs:
         id: trivy-gate
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          # Installs the Trivy binary; the SARIF step below reuses it.
+          version: v0.77.0
           image-ref: ${{ steps.meta.outputs.image_full }}
           scanners: vuln
           severity: HIGH,CRITICAL
