@@ -100,7 +100,8 @@ jobs:
           echo "started_at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
 
       - name: Register task definition revision
-        # A single-container task is assumed (this template's app). Image and
+        # The app container comes first in the task definition; any other
+        # containers (sidecars) are carried over unchanged. Image and
         # runtime env vars (APP_NAME / APP_ENV / IMAGE_TAG) land atomically in
         # the same revision, so the new container always starts with the
         # correct configuration — the ECS equivalent of the Azure flow where
@@ -185,9 +186,21 @@ jobs:
             exit 1
           fi
 
-          # Container name/port come from the revision registered above.
-          CONTAINER_NAME=$(jq -r '.containerDefinitions[0].name' new-task-def.json)
-          CONTAINER_PORT=$(jq -r '.containerDefinitions[0].portMappings[0].containerPort' new-task-def.json)
+          # The load-balanced container may be a sidecar rather than the app,
+          # so its name/port come from the service, not the task definition.
+          LB_TARGET=$(aws ecs describe-services \
+            --cluster  "${{ vars.AWS_ECS_CLUSTER }}" \
+            --services "${{ vars.AWS_ECS_SERVICE }}" \
+            --query 'services[0].loadBalancers[0]' --output json)
+          CONTAINER_NAME=$(jq -r '.containerName // empty' <<<"${LB_TARGET}")
+          CONTAINER_PORT=$(jq -r '.containerPort // empty' <<<"${LB_TARGET}")
+          if [[ -z "${CONTAINER_NAME}" || -z "${CONTAINER_PORT}" ]]; then
+            echo "::error::ECS service '${{ vars.AWS_ECS_SERVICE }}' reports no" \
+              "load balancer entry (containerName/containerPort); a blue/green" \
+              "deployment needs one to route traffic."
+            exit 1
+          fi
+          echo "Load-balanced container: ${CONTAINER_NAME}:${CONTAINER_PORT}"
 
           jq -n \
             --arg     td "${{ steps.taskdef.outputs.arn }}" \
