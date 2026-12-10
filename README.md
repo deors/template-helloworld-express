@@ -80,19 +80,32 @@ manual dispatch ─────┘    (cloud router)    └─ deploy-gcp.yml   
 
 Triggered by `push` on `main` (auto-fired by the initial commit GitHub
 creates when template-generating this repo, which is what the platform's
-`observe-ci` job watches), and by `workflow_dispatch` for ad-hoc re-runs.
+`observe-ci` job watches), by `pull_request` targeting `main`, and by
+`workflow_dispatch` for ad-hoc re-runs.
 
 ``` text
-push / workflow_dispatch
+push / pull_request / workflow_dispatch
   └─ build-test-push
         ├─ npm ci && npm test
         ├─ docker build
         ├─ trivy image scan  (gate: fixable HIGH/CRITICAL → build fails, no push)
-        ├─ docker push → ghcr.io/<owner>/<repo>:sha-<short>
+        ├─ docker push → ghcr.io/<owner>/<repo>:sha-<short>   (not on pull_request)
         └─ outputs: image_tag
-  └─ deploy-dev  (calls deploy.yml with environment=dev)
+  └─ deploy-dev  (calls deploy.yml with environment=dev; not on pull_request,
+        │         not in the template repository itself)
         └─ resolve cloud → provider deploy → post-deploy validation
 ```
+
+**Pull request gate.** On a pull request the workflow runs the tests, builds the
+image and applies the scan gate, but pushes nothing to GHCR and deploys nothing:
+a green run says the change is safe to review and merge. To make it a hard gate,
+mark the `Build, Test & Push` check as required in a branch protection rule (or
+ruleset) on `main`.
+
+**Template repository.** When the workflow runs in the template repository
+itself (`is_template` is set on the repository), `deploy-dev` is skipped: the
+template has no environments to deploy to. Repositories generated from it are
+not templates, so they deploy as usual.
 
 `ci.yml` contains no cloud-specific logic and no cloud parameter — the dev environment's own configuration decides where it deploys. The entire run — including the dev deploy — must be green for the platform to consider bootstrap successful.
 
