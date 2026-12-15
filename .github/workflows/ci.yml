@@ -38,6 +38,121 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Restore Dependency-Check data
+        # Every run saves a fresh copy under its own key; the prefix restores
+        # the latest one, so only the NVD delta is downloaded.
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.dependency-check-data
+          key: dependency-check-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            dependency-check-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Dependency-Check
+        env:
+          DC_VERSION: '13.1.0'
+          DC_SHA256: 978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d
+        run: |
+          ZIP="dependency-check-${DC_VERSION}-release.zip"
+          curl -fsSL -o "${RUNNER_TEMP}/${ZIP}" \
+            "https://github.com/dependency-check/DependencyCheck/releases/download/v${DC_VERSION}/${ZIP}"
+          echo "${DC_SHA256}  ${RUNNER_TEMP}/${ZIP}" | sha256sum -c -
+          unzip -q "${RUNNER_TEMP}/${ZIP}" -d "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/dependency-check/bin" >> "$GITHUB_PATH"
+
+      - name: Scan dependencies for vulnerabilities (gate)
+        # Fails the build on findings with a CVSS score of 7.0 or higher (HIGH
+        # and CRITICAL) in production dependencies. Dependency-Check
+        # has no notion of a fix being available, so unfixed findings block
+        # too; accept one explicitly with a suppression file if needed.
+        # Without an NVD_API_KEY secret the NVD download is rate-limited: the
+        # first run on an empty cache takes noticeably longer.
+        id: dependency-check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          PROJECT: ${{ github.event.repository.name }}
+        run: |
+          ARGS=()
+          if [ -n "${NVD_API_KEY}" ]; then
+            ARGS+=(--nvdApiKey "${NVD_API_KEY}")
+          fi
+          mkdir -p dependency-check-report
+          dependency-check.sh \
+            --project "${PROJECT}" \
+            --scan . \
+            --exclude '**/node_modules/**' \
+            --exclude '**/.git/**' \
+            --data "${HOME}/.dependency-check-data" \
+            --disableOssIndex \
+            --nodeAuditSkipDevDependencies \
+            --nodePackageSkipDevDependencies \
+            --failOnCVSS 7 \
+            --format HTML --format JSON --format SARIF \
+            --out dependency-check-report \
+            "${ARGS[@]}"
+
+      - name: Save Dependency-Check data
+        if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.dependency-check-data
+          key: dependency-check-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload Dependency-Check reports
+        if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
+        id: dependency-check-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-check-reports
+          path: dependency-check-report/
+          if-no-files-found: warn
+
+      - name: Publish dependency scan report to the step summary
+        # Runs whether the gate passed or failed so the report is always visible.
+        if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
+        env:
+          OUTCOME: ${{ steps.dependency-check.outcome == 'success' && 'PASSED' || 'FAILED' }}
+          REPORT_URL: ${{ steps.dependency-check-upload.outputs.artifact-url }}
+          REPORT: dependency-check-report/dependency-check-report.json
+        run: |
+          {
+            echo "## Dependency scan (OWASP Dependency-Check)"
+            echo
+            echo "Gate on HIGH/CRITICAL vulnerabilities (CVSS ≥ 7.0): **${OUTCOME}**"
+            echo
+            if [ -s "${REPORT}" ]; then
+              FINDINGS=$(jq -r '
+                [.dependencies[] as $d
+                  | ($d.vulnerabilities // [])[]
+                  | select((.severity // "" | ascii_upcase) | test("^(HIGH|CRITICAL)$"))
+                  | "| \(.name) | \(.severity | ascii_upcase) | \($d.fileName) |"]
+                | unique | .[]' "${REPORT}")
+              if [ -n "${FINDINGS}" ]; then
+                echo "| Vulnerability | Severity | Dependency |"
+                echo "| --- | --- | --- |"
+                echo "${FINDINGS}"
+              else
+                echo "No HIGH/CRITICAL vulnerabilities found."
+              fi
+            else
+              echo "Report unavailable: the scan did not complete."
+            fi
+            echo
+            if [ -n "${REPORT_URL}" ]; then
+              echo "Full report: [dependency-check-reports](${REPORT_URL})."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Reporting only: never changes the gate's outcome (see the Trivy SARIF
+      # steps below).
+      - name: Upload dependency scan SARIF to the Security tab
+        if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' && hashFiles('dependency-check-report/dependency-check-report.sarif') != '' }}
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dependency-check-report/dependency-check-report.sarif
+          category: dependency-check
+
       - name: Compute image metadata
         id: meta
         run: |
