@@ -406,6 +406,12 @@ first:
 
 Go to **Package settings → Delete this package** before triggering `ci.yml`.
 
+This refusal is permanent and the push step fails at once. A different, transient
+refusal can happen on the very first push of a new package: every layer uploads,
+then the registry answers a bare `denied` while it creates the package. The push
+step retries only that refusal, up to 3 attempts with a 10 s backoff that doubles;
+the retry logic lives in `.github/scripts/image-push.sh`.
+
 ### 4. GHCR package visibility and runtime pull access
 
 The cloud runtimes pull the image **without registry credentials** by default. If
