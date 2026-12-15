@@ -143,10 +143,16 @@ jobs:
         # produces a private package.
         # App Service (which has no registry credentials) can pull the image as
         # long as the repository — and therefore the package — is public.
+        # The first push of a new package can be refused transiently (see
+        # .github/scripts/image-push.sh).
         if: ${{ github.event_name != 'pull_request' }}
+        env:
+          IMAGE_FULL: ${{ steps.meta.outputs.image_full }}
+          IMAGE_BASE: ${{ steps.meta.outputs.image_base }}
         run: |
-          docker push "${{ steps.meta.outputs.image_full }}"
-          docker push "${{ steps.meta.outputs.image_base }}:latest"
+          source .github/scripts/image-push.sh
+          push_image "${IMAGE_FULL}"
+          push_image "${IMAGE_BASE}:latest"
 
   deploy-dev:
     name: Deploy to dev
