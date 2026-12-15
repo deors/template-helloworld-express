@@ -87,6 +87,7 @@ creates when template-generating this repo, which is what the platform's
 push / pull_request / workflow_dispatch
   └─ build-test-push
         ├─ npm ci && npm test
+        ├─ dependency-check  (gate: HIGH/CRITICAL, CVSS ≥ 7.0 → build fails, no push)
         ├─ docker build
         ├─ trivy image scan  (gate: fixable HIGH/CRITICAL → build fails, no push)
         ├─ docker push → ghcr.io/<owner>/<repo>:sha-<short>   (not on pull_request)
@@ -96,11 +97,11 @@ push / pull_request / workflow_dispatch
         └─ resolve cloud → provider deploy → post-deploy validation
 ```
 
-**Pull request gate.** On a pull request the workflow runs the tests, builds the
-image and applies the scan gate, but pushes nothing to GHCR and deploys nothing:
-a green run says the change is safe to review and merge. To make it a hard gate,
-mark the `Build, Test & Push` check as required in a branch protection rule (or
-ruleset) on `main`.
+**Pull request gate.** On a pull request the workflow runs the tests, applies the
+dependency scan gate, builds the image and applies the image scan gate, but
+pushes nothing to GHCR and deploys nothing: a green run says the change is safe
+to review and merge. To make it a hard gate, mark the `Build, Test & Push` check
+as required in a branch protection rule (or ruleset) on `main`.
 
 **Template repository.** When the workflow runs in the template repository
 itself (`is_template` is set on the repository), `deploy-dev` is skipped: the
@@ -108,6 +109,22 @@ template has no environments to deploy to. Repositories generated from it are
 not templates, so they deploy as usual.
 
 `ci.yml` contains no cloud-specific logic and no cloud parameter — the dev environment's own configuration decides where it deploys. The entire run — including the dev deploy — must be green for the platform to consider bootstrap successful.
+
+**Dependency scan gate.** After the tests and before the image build, OWASP
+Dependency-Check scans the npm production dependencies (`package-lock.json`;
+development dependencies are skipped, as they never reach the image) against the NVD and the npm advisory database. Findings
+with a CVSS score of **7.0 or higher** (HIGH or CRITICAL) fail the build.
+Dependency-Check does not know whether a fix exists, so unfixed findings block
+too; to accept one, add a suppression file and pass it to the scan with
+`--suppression`. Sonatype OSS Index is disabled (it needs an account and has a
+limited free quota). The findings table is published to the run's step summary,
+the HTML/JSON/SARIF reports are uploaded as the `dependency-check-reports`
+artifact, and the SARIF goes to the repo's Security tab under the
+`dependency-check` category. The vulnerability database is cached between runs,
+so only the delta is downloaded. An optional `NVD_API_KEY` repository secret
+([request one from NVD](https://nvd.nist.gov/developers/request-an-api-key))
+lifts the NVD rate limit; without it the first run on an empty cache takes
+noticeably longer.
 
 **Image scan gate.** After the build and before the push, Trivy scans the image
 for OS and dependency vulnerabilities. Fixable **HIGH** or **CRITICAL** findings
