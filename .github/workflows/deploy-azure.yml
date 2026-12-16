@@ -17,7 +17,7 @@ on:
 
 # Versions used by every job in this file: steps alias these anchors.
 env:
-  PIN_CHECKOUT: &checkout actions/checkout@v6.1.0
+  PIN_CHECKOUT: &checkout actions/checkout@v7.0.1
 
 jobs:
   deploy:
