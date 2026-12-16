@@ -14,6 +14,20 @@ permissions:
   issues: write
   security-events: write
 
+# Versions used by every job in this file: steps alias these anchors.
+env:
+  NODE_VERSION: "22"
+  DEPENDENCY_CHECK_VERSION: "13.1.0"
+  DEPENDENCY_CHECK_SHA256: 978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d
+  TRIVY_VERSION: "v0.77.0"
+  PIN_CHECKOUT: &checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+  PIN_SETUP_NODE: &setup-node actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+  PIN_CACHE_RESTORE: &cache-restore actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  PIN_CACHE_SAVE: &cache-save actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  PIN_UPLOAD_ARTIFACT: &upload-artifact actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  PIN_UPLOAD_SARIF: &upload-sarif github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+  PIN_TRIVY: &trivy aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+
 jobs:
   build-test-push:
     name: Build, Test & Push
@@ -24,12 +38,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: *checkout
 
       - name: Set up Node
-        uses: actions/setup-node@v6
+        uses: *setup-node
         with:
-          node-version: '20'
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Install dependencies
@@ -41,7 +55,7 @@ jobs:
       - name: Restore Dependency-Check data
         # Every run saves a fresh copy under its own key; the prefix restores
         # the latest one, so only the NVD delta is downloaded.
-        uses: actions/cache/restore@v6
+        uses: *cache-restore
         with:
           path: ~/.dependency-check-data
           key: dependency-check-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -49,14 +63,11 @@ jobs:
             dependency-check-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Dependency-Check
-        env:
-          DC_VERSION: '13.1.0'
-          DC_SHA256: 978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d
         run: |
-          ZIP="dependency-check-${DC_VERSION}-release.zip"
+          ZIP="dependency-check-${DEPENDENCY_CHECK_VERSION}-release.zip"
           curl -fsSL -o "${RUNNER_TEMP}/${ZIP}" \
-            "https://github.com/dependency-check/DependencyCheck/releases/download/v${DC_VERSION}/${ZIP}"
-          echo "${DC_SHA256}  ${RUNNER_TEMP}/${ZIP}" | sha256sum -c -
+            "https://github.com/dependency-check/DependencyCheck/releases/download/v${DEPENDENCY_CHECK_VERSION}/${ZIP}"
+          echo "${DEPENDENCY_CHECK_SHA256}  ${RUNNER_TEMP}/${ZIP}" | sha256sum -c -
           unzip -q "${RUNNER_TEMP}/${ZIP}" -d "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/dependency-check/bin" >> "$GITHUB_PATH"
 
@@ -93,7 +104,7 @@ jobs:
 
       - name: Save Dependency-Check data
         if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
-        uses: actions/cache/save@v6
+        uses: *cache-save
         with:
           path: ~/.dependency-check-data
           key: dependency-check-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -101,7 +112,7 @@ jobs:
       - name: Upload Dependency-Check reports
         if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
         id: dependency-check-upload
-        uses: actions/upload-artifact@v7
+        uses: *upload-artifact
         with:
           name: dependency-check-reports
           path: dependency-check-report/
@@ -148,7 +159,7 @@ jobs:
       - name: Upload dependency scan SARIF to the Security tab
         if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' && hashFiles('dependency-check-report/dependency-check-report.sarif') != '' }}
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v4
+        uses: *upload-sarif
         with:
           sarif_file: dependency-check-report/dependency-check-report.sarif
           category: dependency-check
@@ -188,10 +199,10 @@ jobs:
         # reaches the registry. Unfixed findings are excluded so the gate only
         # blocks on what a rebuild or dependency bump can resolve.
         id: trivy-gate
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: *trivy
         with:
           # Installs the Trivy binary; the SARIF step below reuses it.
-          version: v0.77.0
+          version: ${{ env.TRIVY_VERSION }}
           image-ref: ${{ steps.meta.outputs.image_full }}
           scanners: vuln
           severity: HIGH,CRITICAL
@@ -232,7 +243,7 @@ jobs:
       - name: Generate SARIF report (all severities)
         if: ${{ !cancelled() && steps.trivy-gate.outcome != 'skipped' }}
         continue-on-error: true
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: *trivy
         with:
           image-ref: ${{ steps.meta.outputs.image_full }}
           scanners: vuln
@@ -247,7 +258,7 @@ jobs:
       - name: Upload SARIF report to the Security tab
         if: ${{ !cancelled() && steps.trivy-gate.outcome != 'skipped' && hashFiles('trivy-results.sarif') != '' }}
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v4
+        uses: *upload-sarif
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image
