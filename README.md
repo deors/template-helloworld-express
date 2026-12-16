@@ -301,12 +301,22 @@ A failed rollout additionally triggers a **diagnostics step** on both clouds, so
 
 ### Action and tool versions
 
-Every third-party action is pinned to a full commit SHA, with its release as a
-trailing comment, and defined once per workflow: the top-level `env:` block
-anchors each pin (`PIN_CHECKOUT: &checkout actions/checkout@<sha> # v6.1.0`)
-and steps alias it (`uses: *checkout`). An action has the same SHA in every
-workflow, so the pin blocks can be compared side by side. Local reusable
-workflows (`./.github/workflows/…`) are not pinned.
+Every third-party action is referenced by an exact release tag and defined
+once per workflow: the top-level `env:` block anchors each reference
+(`PIN_CHECKOUT: &checkout actions/checkout@v6.1.0`) and steps alias it
+(`uses: *checkout`). An action has the same release in every workflow, so the
+blocks can be compared side by side. Local reusable workflows
+(`./.github/workflows/…`) are referenced by path.
+
+The lockfile `.github/workflows/actions.lock`, written by the
+[`gh actions-lock`](https://gh.io/actions-lockfile) extension
+(`gh extension install github/gh-actions-lock`), records the commit each
+release resolves to, including the actions that composite actions call
+internally. The runner executes the locked commit, and refuses a workflow
+whose `uses:` is missing from the lockfile. After editing a reference or
+adding a workflow by hand, run `gh actions-lock` at the repository root and
+commit the updated lockfile; `gh actions-lock --verify` checks it, and
+`--verify-local` does the same offline (suited to a pre-commit check).
 
 Tool versions sit in the same block as plain values (`NODE_VERSION`,
 `DEPENDENCY_CHECK_VERSION` with its `DEPENDENCY_CHECK_SHA256`,
@@ -315,7 +325,8 @@ matches the major version of the `Dockerfile` base image and the `engines`
 field in `package.json`: keep all three in step.
 
 Dependabot (`.github/dependabot.yml`) proposes action updates weekly, after a
-7-day cooldown, with minor and patch bumps grouped into one pull request. A
+7-day cooldown, with minor and patch bumps grouped into one pull request. Each
+update changes the release tag and the lockfile entry together. A
 `trivy-action` upgrade changes the scanner, so it comes as its own pull
 request: review it against the image scan gate before merging. Repositories
 generated from this template inherit the same configuration. Dependabot cannot
@@ -580,6 +591,7 @@ recent `main` push.
 ├── .github/
 │   ├── dependabot.yml      # Weekly action pin updates
 │   └── workflows/
+│       ├── actions.lock    # Commit each action release resolves to
 │       ├── ci.yml          # Build → test → scan → push → deploy-dev
 │       ├── release.yml     # Intent-checked release → retag → promote to staging/prod
 │       ├── deploy.yml      # Cloud-agnostic router + deployment reports
