@@ -21,7 +21,7 @@ env:
   DEPENDENCY_CHECK_SHA256: 978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d
   TRIVY_VERSION: "v0.77.0"
   PIN_CHECKOUT: &checkout actions/checkout@v6.1.0
-  PIN_SETUP_NODE: &setup-node actions/setup-node@v6.5.0
+  PIN_SETUP_NODE: &setup-node actions/setup-node@v7.2.0
   PIN_CACHE_RESTORE: &cache-restore actions/cache/restore@v6.1.0
   PIN_CACHE_SAVE: &cache-save actions/cache/save@v6.1.0
   PIN_UPLOAD_ARTIFACT: &upload-artifact actions/upload-artifact@v7.0.2
