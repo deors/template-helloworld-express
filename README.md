@@ -299,6 +299,28 @@ A failed rollout additionally triggers a **diagnostics step** on both clouds, so
 
 **What the underlying infrastructure must provide:** each environment must expose the app's contract — the container listens on `PORT` (image default `8080`) as a **non-root** user, and serves `/health`. On Azure that means a Linux container Web App with `health_check_path = "/health"`, dev reachable publicly, and the deploy identity able to read the end-to-end test client's `e2e-*` secrets in the environment's Key Vault; on AWS an ECS Fargate service whose task definition lists the app container first, listening on `PORT` — the service's load balancer may target another container in the task (such as a TLS proxy sidecar), which the deploy workflow reads from the service — with the CodeDeploy application/deployment group following the naming convention above for blue/green environments, and — for `dev` — the deploy role allowed to read the test user's secret (`auth/<app>-dev/*`) that the smoke test signs in with. Any infrastructure deviating from this needs matching changes to the deploy workflows.
 
+### Action and tool versions
+
+Every third-party action is pinned to a full commit SHA, with its release as a
+trailing comment, and defined once per workflow: the top-level `env:` block
+anchors each pin (`PIN_CHECKOUT: &checkout actions/checkout@<sha> # v6.1.0`)
+and steps alias it (`uses: *checkout`). An action has the same SHA in every
+workflow, so the pin blocks can be compared side by side. Local reusable
+workflows (`./.github/workflows/…`) are not pinned.
+
+Tool versions sit in the same block as plain values (`NODE_VERSION`,
+`DEPENDENCY_CHECK_VERSION` with its `DEPENDENCY_CHECK_SHA256`,
+`TRIVY_VERSION`), and steps read them through `${{ env.X }}`. `NODE_VERSION`
+matches the major version of the `Dockerfile` base image and the `engines`
+field in `package.json`: keep all three in step.
+
+Dependabot (`.github/dependabot.yml`) proposes action updates weekly, after a
+7-day cooldown, with minor and patch bumps grouped into one pull request. A
+`trivy-action` upgrade changes the scanner, so it comes as its own pull
+request: review it against the image scan gate before merging. Repositories
+generated from this template inherit the same configuration. Dependabot cannot
+update the tool-version values, so those bumps are made by hand and reviewed.
+
 ---
 
 ## Prerequisites before first use
@@ -556,6 +578,7 @@ recent `main` push.
 │   ├── index.js            # Express app
 │   └── index.test.js       # Jest unit tests
 ├── .github/
+│   ├── dependabot.yml      # Weekly action pin updates
 │   └── workflows/
 │       ├── ci.yml          # Build → test → scan → push → deploy-dev
 │       ├── release.yml     # Intent-checked release → retag → promote to staging/prod

@@ -24,6 +24,10 @@ on:
         type: string
         required: true
 
+# Versions used by every job in this file: steps alias these anchors.
+env:
+  PIN_CHECKOUT: &checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
 jobs:
   deploy:
     name: Deploy ${{ inputs.image_tag }} → ${{ inputs.environment }}
@@ -66,7 +70,7 @@ jobs:
           echo "Preflight OK: all required variables are set."
 
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: *checkout
 
       - name: Configure AWS credentials (OIDC)
         # Plain STS call so the attempt can be retried while a newly added
