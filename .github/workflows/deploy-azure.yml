@@ -220,8 +220,8 @@ jobs:
             STATES=$(az rest --method GET \
               --uri "https://management.azure.com${WEBAPP_ID}/instances?api-version=2024-04-01" \
               --query "value[].properties.state" -o tsv 2>/dev/null || echo "")
-            TOTAL=$(echo "$STATES" | grep -c .)
-            READY=$(echo "$STATES" | grep -c '^READY$' || true)
+            TOTAL=$(grep -c . <<<"${STATES}" || true)
+            READY=$(grep -c '^READY$' <<<"${STATES}" || true)
             echo "  attempt ${i}: ${READY}/${TOTAL} instance(s) READY"
             if [[ "$TOTAL" -gt 0 && "$READY" -eq "$TOTAL" ]]; then
               echo "All instances are healthy."
@@ -275,7 +275,7 @@ jobs:
             echo "::group::${SLOT} slot — instances"
             az rest --method GET \
               --uri "https://management.azure.com${WEBAPP_ID}${SLOT_PATH}/instances?api-version=2024-04-01" \
-              --query 'value[].{instance:name, state:properties.state, containers:properties.containers | length(@)}' \
+              --query 'value[].{instance:name, state:properties.state, containers:length(properties.containers || `[]`)}' \
               -o table || true
             echo "::endgroup::"
 
