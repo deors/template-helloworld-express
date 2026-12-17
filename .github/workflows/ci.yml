@@ -287,8 +287,13 @@ jobs:
     # which has no environments to deploy to.
     if: ${{ github.event_name != 'pull_request' && !github.event.repository.is_template }}
     uses: ./.github/workflows/deploy.yml
+    # The called workflow can only narrow these: they cover its OIDC cloud
+    # login and deployment report issues.
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
     with:
       environment: dev
       image_tag: ${{ needs.build-test-push.outputs.image_tag }}
-    # Inherit repo-level secrets so the called workflow can use GITHUB_TOKEN for OIDC.
     secrets: inherit
