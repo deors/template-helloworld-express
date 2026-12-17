@@ -338,35 +338,17 @@ update the tool-version values, so those bumps are made by hand and reviewed.
 
 ### 1. Workflow permissions on the new repo — handled automatically
 
-When GitHub creates a repo from a template via the API, the new repo inherits the
-org/account default for `GITHUB_TOKEN` permissions, which is **read-only** unless
-changed. `ci.yml` needs `packages: write` to push to GHCR, `issues: write`
-for the deployment reports and `security-events: write` to upload the image
-scan results — those declarations in the workflow file are silently ignored if
-the repo default is read-only.
-
-**The platform workflow handles this for you.** Immediately after creating the
-repo from the template, the platform's `create-app-repo` job calls:
-
-```bash
-gh api \
-  --method PUT \
-  /repos/$NEW_REPO_FULL_NAME/actions/permissions/workflow \
-  -f default_workflow_permissions=write
-```
-
-so the very first `ci.yml` run already has the permissions it needs. No operator
+Every workflow job that uses `GITHUB_TOKEN` declares the permissions it needs
+in its `permissions:` block: `packages: write` to push to GHCR,
+`id-token: write` for the cloud OIDC login, `issues: write` for the deployment
+reports and `security-events: write` to upload the image scan results. A
+declared permission applies whatever the repository's default, so the new
+repo can keep GitHub's **read-only** default for `GITHUB_TOKEN`. No operator
 action required.
 
-If you'd rather rely on an org-wide default instead (so every new repo inherits
-the right permission without per-repo API calls), set:
-
-- Personal account: **Settings → Actions → General → Workflow permissions → Read and write permissions**
-- Organisation: **Org Settings → Actions → General → Workflow permissions → Read and write permissions**
-
-The per-repo PUT is the recommended path for fully automated provisioning because
-it doesn't rely on an org-wide default that could be changed by accident — but
-both work.
+Keep that default read-only: a workflow added later without its own
+`permissions:` block then gets read access only, instead of write access to
+everything.
 
 ### 2. Cloud OIDC trust — handled automatically
 

@@ -262,6 +262,12 @@ jobs:
     name: Deploy ${{ needs.validate.outputs.release_tag }} to ${{ needs.validate.outputs.target_env }}
     needs: [validate, retag-image]
     uses: ./.github/workflows/deploy.yml
+    # The called workflow can only narrow these: they cover its OIDC cloud
+    # login and deployment report issues.
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
     with:
       environment: ${{ needs.validate.outputs.target_env }}
       image_tag:   ${{ needs.validate.outputs.release_tag }}
