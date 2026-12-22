@@ -308,63 +308,6 @@ jobs:
             "within 30 minutes (last status: ${STATUS}, stage: ${STAGE})."
           exit 1
 
-      - name: Diagnose failed deployment
-        # The waiter only reports a timeout; the reasons live in the service
-        # events and the stopped tasks. Surface them in the job log so a
-        # failed rollout (e.g. crash-looping tasks) is diagnosable without
-        # console access.
-        if: >-
-          failure() && (steps.wait.outcome == 'failure' ||
-          steps.bg_deploy.outcome == 'failure' ||
-          steps.bg_wait.outcome == 'failure')
-        run: |
-          if [[ "${{ steps.controller.outputs.type }}" == "CODE_DEPLOY" ]]; then
-            echo "::group::CodeDeploy deployments"
-            CD_APP="cd-${{ vars.AWS_ECS_SERVICE }}"
-            CD_GROUP="${{ vars.AWS_ECS_SERVICE }}-dg"
-            for ID in $(aws deploy list-deployments \
-                --application-name      "${CD_APP}" \
-                --deployment-group-name "${CD_GROUP}" \
-                --query 'deployments[0:3]' --output text 2>/dev/null); do
-              aws deploy get-deployment --deployment-id "${ID}" \
-                --query 'deploymentInfo.{id:deploymentId,status:status,error:errorInformation,createTime:createTime}' \
-                --output json || true
-            done
-            echo "::endgroup::"
-          fi
-
-          echo "::group::Deployments"
-          aws ecs describe-services \
-            --cluster  "${{ vars.AWS_ECS_CLUSTER }}" \
-            --services "${{ vars.AWS_ECS_SERVICE }}" \
-            --query 'services[0].deployments[].{status:status,taskDef:taskDefinition,rollout:rolloutState,reason:rolloutStateReason,failedTasks:failedTasks,running:runningCount,desired:desiredCount}' \
-            --output table
-          echo "::endgroup::"
-
-          echo "::group::Recent service events"
-          aws ecs describe-services \
-            --cluster  "${{ vars.AWS_ECS_CLUSTER }}" \
-            --services "${{ vars.AWS_ECS_SERVICE }}" \
-            --query 'services[0].events[0:10].message' --output table
-          echo "::endgroup::"
-
-          echo "::group::Stopped tasks (reasons and exit codes)"
-          for TASK in $(aws ecs list-tasks \
-              --cluster "${{ vars.AWS_ECS_CLUSTER }}" \
-              --desired-status STOPPED \
-              --query 'taskArns[0:5]' --output text); do
-            aws ecs describe-tasks \
-              --cluster "${{ vars.AWS_ECS_CLUSTER }}" --tasks "${TASK}" \
-              --query 'tasks[0].{taskDef:taskDefinitionArn,stoppedReason:stoppedReason,stopCode:stopCode,containers:containers[].{name:name,exitCode:exitCode,reason:reason}}' \
-              --output json || true
-          done
-          echo "::endgroup::"
-
-          echo "::error::Deployment did not stabilize. Review the deployments," \
-            "service events and stopped task reasons above (a crash-looping" \
-            "container usually means the runtime configuration — e.g. PORT —" \
-            "does not match the app's contract)."
-
       # -----------------------------------------------------------------------
       # Post-deploy validation, mirroring the Azure workflow:
       #
@@ -387,6 +330,7 @@ jobs:
       # -----------------------------------------------------------------------
 
       - name: Validate – control-plane assertions
+        id: control_plane
         run: |
           CONTROLLER="${{ steps.controller.outputs.type }}"
 
@@ -462,6 +406,7 @@ jobs:
           echo "Control-plane validation passed."
 
       - name: Validate – HTTP smoke test (dev)
+        id: smoke_test
         # The ALB authenticates every request (authenticate-cognito) and only
         # accepts its own session cookie, so the test signs in through the
         # hosted UI as the environment's test user first. The user and its
@@ -632,6 +577,66 @@ jobs:
           echo "::error::Smoke test failed after ${ATTEMPT} attempt(s) within the ${BUDGET} s budget;" \
             "last step reached: ${LAST_STEP}, observed: ${LAST_OBSERVED}."
           exit 1
+
+      - name: Diagnose failed deployment
+        # The waits and validations only report what they observed; the
+        # reasons live in the service events and the stopped tasks. Surface
+        # them in the job log so a failed rollout (e.g. crash-looping tasks)
+        # is diagnosable without console access. Read-only; every command
+        # tolerates failure so the original error stays visible.
+        if: >-
+          failure() && (steps.wait.outcome == 'failure' ||
+          steps.bg_deploy.outcome == 'failure' ||
+          steps.bg_wait.outcome == 'failure' ||
+          steps.control_plane.outcome == 'failure' ||
+          steps.smoke_test.outcome == 'failure')
+        run: |
+          if [[ "${{ steps.controller.outputs.type }}" == "CODE_DEPLOY" ]]; then
+            echo "::group::CodeDeploy deployments"
+            CD_APP="cd-${{ vars.AWS_ECS_SERVICE }}"
+            CD_GROUP="${{ vars.AWS_ECS_SERVICE }}-dg"
+            for ID in $(aws deploy list-deployments \
+                --application-name      "${CD_APP}" \
+                --deployment-group-name "${CD_GROUP}" \
+                --query 'deployments[0:3]' --output text 2>/dev/null); do
+              aws deploy get-deployment --deployment-id "${ID}" \
+                --query 'deploymentInfo.{id:deploymentId,status:status,error:errorInformation,createTime:createTime}' \
+                --output json || true
+            done
+            echo "::endgroup::"
+          fi
+
+          echo "::group::Deployments"
+          aws ecs describe-services \
+            --cluster  "${{ vars.AWS_ECS_CLUSTER }}" \
+            --services "${{ vars.AWS_ECS_SERVICE }}" \
+            --query 'services[0].deployments[].{status:status,taskDef:taskDefinition,rollout:rolloutState,reason:rolloutStateReason,failedTasks:failedTasks,running:runningCount,desired:desiredCount}' \
+            --output table || true
+          echo "::endgroup::"
+
+          echo "::group::Recent service events"
+          aws ecs describe-services \
+            --cluster  "${{ vars.AWS_ECS_CLUSTER }}" \
+            --services "${{ vars.AWS_ECS_SERVICE }}" \
+            --query 'services[0].events[0:10].message' --output table || true
+          echo "::endgroup::"
+
+          echo "::group::Stopped tasks (reasons and exit codes)"
+          for TASK in $(aws ecs list-tasks \
+              --cluster "${{ vars.AWS_ECS_CLUSTER }}" \
+              --desired-status STOPPED \
+              --query 'taskArns[0:5]' --output text 2>/dev/null || true); do
+            aws ecs describe-tasks \
+              --cluster "${{ vars.AWS_ECS_CLUSTER }}" --tasks "${TASK}" \
+              --query 'tasks[0].{taskDef:taskDefinitionArn,stoppedReason:stoppedReason,stopCode:stopCode,containers:containers[].{name:name,exitCode:exitCode,reason:reason}}' \
+              --output json || true
+          done
+          echo "::endgroup::"
+
+          echo "::error::Deployment did not stabilize or failed validation. Review the deployments," \
+            "service events and stopped task reasons above (a crash-looping" \
+            "container usually means the runtime configuration — e.g. PORT —" \
+            "does not match the app's contract)."
 
       - name: Confirm deployed version
         # Same fields, same order as the other cloud workflows; sourced from
